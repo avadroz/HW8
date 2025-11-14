@@ -1,0 +1,135 @@
+---
+title: "HW8"
+author: "Ava Droznik"
+date: "`r Sys.Date()`"
+output:
+  word_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(ggplot2)
+library(tidyverse)
+library(haven)
+setwd("/Users/avadroznik/Downloads")  
+load("ACS_2021_couples.RData")
+```
+
+Lab 8A
+
+```{r message=FALSE}
+trad_data <- acs2021_couples %>% filter( (SEX == "Female") & (h_sex == "Male") )
+
+trad_data$he_more_than_10yrs_than_her <- as.numeric(trad_data$age_diff < -10)
+ols_out1 <- lm(he_more_than_10yrs_than_her ~ educ_hs + educ_somecoll + educ_college + educ_advdeg + AGE, data = trad_data)
+
+pred_vals_ols1 <- predict(ols_out1, trad_data)
+pred_model_ols1 <- (pred_vals_ols1 > mean(pred_vals_ols1))
+table(pred = pred_model_ols1, true = trad_data$he_more_than_10yrs_than_her)
+
+ggplot(trad_data, aes(x = AGE, y = he_more_than_10yrs_than_her)) +
+  geom_jitter(height = 0.05, width = 0.5, alpha = 0.3, color = "darkgray") +
+  geom_smooth(method = "glm", method.args = list(family = "binomial"),
+              se = FALSE, color = "blue", linewidth = 1.2) +
+  labs(
+    title = "Probability He is >10 Years Older",
+    subtitle = "Logistic regression fit with jittered data points",
+    x = "Her Age",
+    y = "Probability (He >10 Years Older)"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    plot.title = element_text(face = "bold"),
+    plot.subtitle = element_text(color = "gray30")
+  )
+
+model_logit1 <- glm(he_more_than_10yrs_than_her ~ educ_hs + educ_somecoll + educ_college + educ_advdeg + AGE, data = trad_data, family = binomial)
+summary(model_logit1)
+pred_vals <- predict(model_logit1, trad_data, type = "response")
+pred_model_logit1 <- (pred_vals > mean(pred_vals))
+table(pred = pred_model_logit1, true = trad_data$he_more_than_10yrs_than_her)
+
+ggplot(trad_data, aes(x = AGE, y = pred_vals)) +
+  geom_line(color = "blue") +
+  labs(title = "Predicted probability (logit model)",
+       y = "Predicted probability", x = "Her age")
+
+```
+
+Lab 8B
+```{r, warning=FALSE, message=FALSE}
+
+dat_use <- trad_data
+
+dat_use$State_factor <- as.factor(dat_use$STATEFIP)
+
+d_y_varb <- data.frame(model.matrix(~ dat_use$he_more_than_10yrs_than_her)) 
+
+d_educ_hs <- data.frame(model.matrix(~ dat_use$educ_hs))
+d_educ_somecoll <- data.frame(model.matrix(~ dat_use$educ_somecoll))
+d_educ_college <- data.frame(model.matrix(~ dat_use$educ_college))
+d_educ_advdeg <- data.frame(model.matrix(~ dat_use$educ_advdeg))
+d_age <- data.frame(model.matrix(~ dat_use$AGE))
+d_State <- data.frame(model.matrix(~ dat_use$State_factor)) 
+
+sum( colSums(d_State) == 0) 
+
+dat_for_analysis_sub <- data.frame(
+  d_y_varb[,2],
+  d_educ_hs[,2],
+  d_educ_somecoll[,2],
+  d_educ_college[,2],
+  d_educ_advdeg[,2],
+  d_age[,2],
+  d_State[,2:length(d_State)] )
+
+
+names(dat_for_analysis_sub)
+names(dat_for_analysis_sub) <- sub("dat_use\\.", "", names(dat_for_analysis_sub))
+names(dat_for_analysis_sub) <- sub("factor", "", names(dat_for_analysis_sub))
+
+names(dat_for_analysis_sub)[1] <- "he_more_than_10yrs_than_her"
+names(dat_for_analysis_sub)[2:5] <- c("HS","SomeColl","College","AdvDeg")
+names(dat_for_analysis_sub)[6] <- "Age"
+
+names(dat_for_analysis_sub)
+
+require("standardize")
+set.seed(654321)
+NN <- length(dat_for_analysis_sub$he_more_than_10yrs_than_her)
+
+restrict_1 <- (runif(NN) < 0.1) 
+summary(restrict_1) 
+dat_train <- subset(dat_for_analysis_sub, restrict_1)
+dat_test <- subset(dat_for_analysis_sub, !restrict_1)
+
+sum( colSums(dat_train) == 0)
+
+formula_sobj <- reformulate( names(dat_for_analysis_sub[2:length(dat_for_analysis_sub)]), response = "he_more_than_10yrs_than_her")
+
+sobj <- standardize(formula_sobj, dat_train, family = binomial) 
+
+s_dat_test <- predict(sobj, dat_test)
+
+
+model_lpm1 <- lm(sobj$formula, data = sobj$data)
+summary(model_lpm1)
+pred_vals_lpm <- predict(model_lpm1, s_dat_test)
+pred_model_lpm1 <- (pred_vals_lpm > mean(pred_vals_lpm))
+table(pred = pred_model_lpm1, true = dat_test$he_more_than_10yrs_than_her )
+
+
+model_logit1 <- glm(sobj$formula, family = binomial, data = sobj$data)
+summary(model_logit1)
+pred_vals <- predict(model_logit1, s_dat_test, type = "response")
+pred_model_logit1 <- (pred_vals > mean(pred_vals) )
+table(pred = pred_model_logit1, true = dat_test$he_more_than_10yrs_than_her )
+ggplot(data.frame(True = dat_test$he_more_than_10yrs_than_her,
+                  Pred = pred_vals),
+       aes(x = True, y = Pred)) +
+  geom_jitter(width = 0.1, height = 0.05, alpha = 0.5) +
+  geom_smooth(method = "lm") +
+  labs(title = "Predicted vs Actual (Logit Model)")
+
+```
